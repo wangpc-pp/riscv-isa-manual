@@ -16,13 +16,16 @@ vector mask instructions such as insn:vfirst.m[] and insn:vcompress.vm[].
 
 The insn:vmmatch.vx[] instruction interprets a general-purpose register as
 `XLEN/SEW` packed keys.
-The insn:vmmatch.vs[] instruction uses one 128-bit scalar element group in
-a vector register group as `128/SEW` keys shared by all query elements.
+The insn:vmmatch.vs[] instruction uses the low 128 bits of one vector register
+as `128/SEW` packed keys shared by all query elements.
 Neither instruction accesses memory or combines matching with first-index
 extraction.
 
 [[norm:Zvmatch_dependent_Zve32x]]
 The ext:zvmatch[] extension depends upon the ext:zve32x[] extension.
+
+[[norm:Zvmatch_dependent_Zvl128b]]
+The ext:zvmatch[] extension depends upon the ext:zvl128b[] extension.
 
 [#norm:Zvmatch_sew]#The instructions in ext:zvmatch[] are defined only for
 SEW=8 and SEW=16.#
@@ -32,8 +35,8 @@ Any LMUL that is legal under the base vector register-group rules is
 permitted for the instructions in ext:zvmatch[].
 The _vs2_ query operand has EEW=SEW and EMUL=LMUL, and the _vd_ operand is a
 mask register with EEW=1.
-For insn:vmmatch.vs[], the _vs1_ key operand has EEW=SEW and
-`EMUL=ceil(128/VLEN)`, independent of LMUL.
+For insn:vmmatch.vs[], the _vs1_ key operand occupies one vector register,
+independent of LMUL.
 
 [#norm:Zvmatch_bit_pattern]#The instructions compare SEW-bit patterns for
 equality.
@@ -115,21 +118,20 @@ for i from vstart to vl - 1:
                          vs2[i] == x[rs1][SEW*j +: SEW]
 ....
 
-[[insns-vmmatch-vs, Vector Match Against a 128-bit Scalar Key Group]]
+[[insns-vmmatch-vs, Vector Match Against a 128-bit Packed Key Block]]
 ==== insn:vmmatch.vs[]
 
 Synopsis::
-Match each vector element against one shared 128-bit scalar key group
+Match each vector element against one shared 128-bit packed key block
 
 Mnemonic::
 insn:vmmatch.vs[vd,vs2,vs1,vm]
 
-Encoding (Vector-Scalar Element Group)::
+Encoding (Vector-Scalar Key Block)::
 [[norm:vmmatch-vs_enc]]
 The insn:vmmatch.vs[] instruction uses the OPIVV encoding with opcode
 `1010111`, funct3=`000`, and funct6=`110100`.
-The _vs1_ field selects the lowest-numbered vector register containing the
-scalar key group.
+The _vs1_ field selects the vector register containing the packed key block.
 
 [wavedrom, , svg]
 ....
@@ -147,75 +149,45 @@ scalar key group.
 Reserved Encodings::
 * [#norm:vmmatch-vs_sew_rsv]#For insn:vmmatch.vs[], SEW values other than 8
 or 16 are reserved.#
-* [#norm:vmmatch-vs_key_alignment_rsv]#For insn:vmmatch.vs[], an encoding
-in which _vs1_ is not a multiple of `KEY_EMUL=ceil(128/VLEN)` is reserved.#
 
 Arguments::
 
 [%autowidth]
-[%header,cols="4,2,2,2,2,4"]
+[%header,cols="4,2,3,5"]
 |===
 |Register
 |Direction
-|EGW
-|EGS
-|EEW
+|Register footprint
 |Definition
 
-| _vs1_ | input  | 128 | 128/SEW | SEW | One scalar key group
-| _vs2_ | input  | SEW | 1       | SEW | Query elements
-| _vd_  | output | 1   | 1       | 1   | Match result mask bits
+| _vs1_ | input  | 1 register | `128/SEW` packed keys in bits 127:0
+| _vs2_ | input  | LMUL registers | SEW-bit query elements
+| _vd_  | output | 1 mask register | Match result mask bits
 |===
 
 Description::
-[[norm:vmmatch-vs_element_groups]]
-For insn:vmmatch.vs[], _vs1_ supplies a single scalar element group with
-EGW=128, EEW=SEW, and `EGS=KEYS=128/SEW`, using the terminology in
-<<vector-element-groups>>.
-The scalar key group contains 16 keys for SEW=8 or 8 keys for SEW=16 and is
-shared by all query elements.
-The _vs2_ query operand and _vd_ result operand have EGS=1.
-Each active query produces one destination mask bit at the same element index.
+[[norm:vmmatch-vs_key_block]]
+For insn:vmmatch.vs[], _vs1_ supplies one 128-bit packed key block in bits
+127:0 of a single vector register.
+The ext:zvl128b[] dependency guarantees that the complete key block fits in
+one vector register.
+Bits above bit 127 of _vs1_ are ignored when VLEN is greater than 128.
+The key block contains `KEYS=128/SEW` keys: 16 keys for SEW=8 or 8 keys for
+SEW=16.
+The same key block is shared by all query elements.
 
 [[norm:vmmatch-vs_key_register]]
-For insn:vmmatch.vs[], the scalar key group occupies the low 128 bits of the
-vector register group beginning at _vs1_, with `KEY_EMUL=ceil(128/VLEN)`.
-This group consists of KEY_EMUL consecutive vector registers; the
-lowest-numbered register holds the least-significant bits of the scalar
-key group.
-The _vs1_ register number must be aligned to KEY_EMUL, independently of
-the query operand's LMUL.
-When VLEN is greater than 128, bits above bit 127 of _vs1_ are ignored.
-The key operand's capacity is independent of the query operand's VLMAX;
-`KEYS > VLMAX` and `LMUL*VLEN < 128` are permitted when the query vector
-configuration is otherwise legal.
-
-[%autowidth]
-[%header,cols="2,2,3,4"]
-|===
-|VLEN |KEY_EMUL |Key registers |Alignment of _vs1_
-
-|32   |4 | _vs1_ through _vs1_+3 | Multiple of 4
-|64   |2 | _vs1_ through _vs1_+1 | Multiple of 2
-|{ge}128 |1 | _vs1_ only        | Any register number
-|===
-
-[NOTE]
-====
-The scalar key group uses the same register-group sizing as the Vector
-Crypto scalar element groups described in
-<<crypto-vector-instruction-constraints>>.
-The ext:zve32x[] dependency guarantees VLEN is at least 32, so the complete
-128-bit key group occupies at most four registers.
-Increasing LMUL increases the query capacity without increasing the key
-operand's size or register count.
-====
+For insn:vmmatch.vs[], the _vs1_ key operand always occupies exactly one
+vector register and has no register-number alignment requirement beyond the
+base vector register rules.
+The key operand's capacity and register footprint are independent of the query
+operand's LMUL and VLMAX.
 
 [[norm:vmmatch-vs_element_execution]]
 For insn:vmmatch.vs[], csr:vl[] and csr:vstart[] count individual query
-elements and need not be multiples of the scalar key group's EGS.
-The scalar key group imposes no additional alignment or minimum-length
-requirement on the query operand.
+elements.
+The packed key block imposes no additional alignment or minimum-length
+requirement on csr:vl[] or csr:vstart[].
 The instruction processes query elements from csr:vstart[] through
 csr:vl[]-1, subject to the base vector rules.
 Masking is applied separately to each query element and its destination mask
@@ -224,39 +196,35 @@ bit.
 [[norm:vmmatch-vs_key_domain]]
 For insn:vmmatch.vs[], every active query uses the same `KEYS=128/SEW`
 key elements `vs1[j]`, for `0 <= j < KEYS`.
-Key `j` is the SEW-bit field beginning at bit offset `(j*SEW) % VLEN` in
-register `vs1 + floor(j*SEW/VLEN)`.
+Key `j` is the SEW-bit field `v[vs1][SEW*j +: SEW]`.
 All KEYS positions participate, independently of LMUL, csr:vl[], csr:vstart[],
-and the execution mask, including when a key index is at or above the query
-operand's VLMAX.
+and the execution mask.
 
 [[norm:vmmatch-vs_op]]
 For each active element `i`, insn:vmmatch.vs[] sets
 destination mask bit `vd.mask[i]` if the query element `vs2[i]` equals any
-key in the single 128-bit scalar element group in _vs1_, and clears it
+key in the 128-bit packed key block in _vs1_, and clears it
 otherwise.
 
 [[norm:vmmatch-vs_all_keys]]
 For insn:vmmatch.vs[], software must initialize all `KEYS=128/SEW` key
-elements in the scalar key group before executing an instruction with any
+elements in the packed key block before executing an instruction with any
 active queries.
 If the logical key set contains fewer than KEYS values, software must fill
 every remaining key position by duplicating any valid key from that logical
 key set.
 
 [#norm:vmmatch-vs_no_empty_set]#The insn:vmmatch.vs[] instruction has no
-encoding for an empty scalar key set.
+encoding for an empty packed key set.
 Setting csr:vl[] to zero processes no query elements.#
 
 [NOTE]
 ====
 With VLEN=128, SEW=8, and LMUL=4, _vs2_ can contain 64 queries, all of which
-use the same 16 keys in the single _vs1_ register.
+use the same 16 keys in _vs1_.
 With SEW=16 and LMUL=1/2 on the same implementation, _vs2_ can contain four
 queries, each of which uses all eight keys in _vs1_.
-With VLEN=32, SEW=8, and LMUL=1, the four queries in _vs2_ use all 16 keys
-in the four-register key group.
-The key register group can be initialized once and reused across query batches
+The key register can be initialized once and reused across query batches
 with different LMUL and csr:vl[] settings at the same SEW.
 ====
 
@@ -264,14 +232,8 @@ Operation::
 [source]
 ....
 KEYS = 128 / SEW
-KEY_EMUL = ceil(128 / VLEN)
-if vs1 % KEY_EMUL != 0:
-    raise illegal-instruction exception
-
 function key(j):
-    reg = vs1 + floor(j * SEW / VLEN)
-    offset = (j * SEW) % VLEN
-    return v[reg][offset +: SEW]
+    return v[vs1][SEW*j +: SEW]
 
 for i from vstart to vl - 1:
     if vm == 1 or v0.mask[i] == 1:
@@ -315,14 +277,13 @@ group contains `v0` is reserved.
 The destination mask register may be `v0`.#
 
 [[norm:vmmatch-vs_overlap]]
-For insn:vmmatch.vs[], _vd_ must not overlap any register in the
-KEY_EMUL-register key group beginning at _vs1_.
+For insn:vmmatch.vs[], _vd_ must not overlap the _vs1_ key register.
 The _vd_ register may overlap _vs2_ only when _vd_ is the lowest-numbered
 register in the _vs2_ register group.
-When masked execution is enabled, an encoding in which the _vs1_ key register
-group or the _vs2_ query register group contains `v0` is reserved.
-The destination mask register may be `v0`, and the key and query register
-groups may overlap each other, subject to these restrictions.
+When masked execution is enabled, an encoding in which _vs1_ is `v0` or the
+_vs2_ query register group contains `v0` is reserved.
+The destination mask register may be `v0`, and _vs1_ may overlap the _vs2_
+query register group, subject to these restrictions.
 
 ==== Exceptions and Restart
 
@@ -338,8 +299,7 @@ its key domain, and its execution-mask bit.
 There is no architectural state shared between destination elements.
 Restart behavior follows the base vector rules.
 For insn:vmmatch.vs[], csr:vstart[] skips earlier query elements without
-excluding any keys in the scalar key group;
-no additional element-group alignment is required for restart.#
+excluding any keys in the packed key block.#
 
 [NOTE]
 ====
@@ -364,17 +324,15 @@ vfirst.m    a3, v1
 --
 
 The following example uses insn:vmmatch.vs[] to match a query vector with
-LMUL=1 against a single 128-bit key group beginning at `v4`.
+LMUL=1 against a single 128-bit packed key block in `v4`.
 Register `a1` points to 16 byte keys, with unused positions filled by
 duplicating valid keys; `a0` points to query bytes and `a2` holds the query
 count.
-The key load uses LMUL=4 so that all 16 keys can be loaded even when VLEN=32.
-The example reserves `v4` through `v7` for this load; insn:vmmatch.vs[] reads
-only the KEY_EMUL registers containing the 128-bit scalar key group.
+The ext:zvl128b[] dependency guarantees that all 16 keys fit in `v4`.
 
 [source,asm]
 --
-vsetivli    zero, 16, e8, m4, ta, ma
+vsetivli    zero, 16, e8, m1, ta, ma
 vle8.v      v4, (a1)
 vsetvli     t1, a2, e8, m1, ta, ma
 vle8.v      v8, (a0)
